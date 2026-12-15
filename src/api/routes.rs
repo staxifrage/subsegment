@@ -14,6 +14,7 @@ use crate::error::Result;
 use crate::pipeline::manager::PipelineManager;
 use crate::security::limits::{LimitGuard, RateLimiter};
 use crate::telemetry::request_id;
+use crate::api::broadcasts::{create_broadcast, get_broadcast, patch_broadcast, delete_broadcast};
 
 /// Everything handlers need; all fields are cheap clones (Arc-based).
 #[derive(Clone)]
@@ -62,6 +63,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/broadcasts", get(list_broadcasts))
         .route("/api/v1/pipelines", get(list_pipelines))
         .merge(stream_routes)
+        .post("/api/v1/broadcasts", create_broadcast)
+        .get("/api/v1/broadcasts/:mountpoint", get_broadcast)
+        .patch("/api/v1/broadcasts/:mountpoint", patch_broadcast)
+        .delete("/api/v1/broadcasts/:mountpoint", delete_broadcast)
         .layer(middleware::from_fn(access_log))
         .layer(middleware::from_fn(request_id::middleware))
         .with_state(state)

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post, patch, delete};
 use axum::{Json, Router};
 
 use crate::auth::policy::AccessPolicy;
@@ -44,6 +44,12 @@ impl AppState {
 /// - `GET /api/v1/broadcasts` — configured mountpoints (sanitized view)
 /// - `GET /api/v1/pipelines`  — live pipeline snapshot (operational)
 ///
+/// Broadcast CRUD routes (require `x-api-key`):
+/// - `POST /api/v1/broadcasts` — create a new broadcast
+/// - `GET /api/v1/broadcasts/:mountpoint` — read a broadcast
+/// - `PATCH /api/v1/broadcasts/:mountpoint` — partial update
+/// - `DELETE /api/v1/broadcasts/:mountpoint` — delete a broadcast
+///
 /// Legacy aliases (kept so existing players/clients keep working):
 /// - `GET /broadcast/{id}/stream`
 /// - `GET /stream/{mountpoint}`
@@ -63,7 +69,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/broadcasts", get(list_broadcasts))
         .route("/api/v1/pipelines", get(list_pipelines))
         .merge(stream_routes)
-        .post("/api/v1/broadcasts", create_broadcast)
+        .route("/api/v1/broadcasts", post(create_broadcast))
         .get("/api/v1/broadcasts/:mountpoint", get_broadcast)
         .patch("/api/v1/broadcasts/:mountpoint", patch_broadcast)
         .delete("/api/v1/broadcasts/:mountpoint", delete_broadcast)
@@ -137,7 +143,7 @@ async fn list_broadcasts(
             "station": b.station_name,
             "allowed_qualities": b.allowed_quality_names().into_iter().collect::<Vec<_>>(),
             "allowed_codecs": if b.allowed_codecs.is_empty() {
-                vec!["opus","mp3","aac","aacplus"]
+                vec!["opus", "mp3", "aac", "aacplus"]
             } else {
                 b.allowed_codecs.iter().map(|c| c.as_str()).collect::<Vec<_>>()
             },

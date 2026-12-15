@@ -1,6 +1,6 @@
 [package]
 name = "subsegment"
-version = "0.1.5"
+version = "0.1.4"
 edition = "2021"
 description = "A Rust-based radio stream engine that ingests, normalize, transcode and proxies broadcast streams."
 license = "MIT"

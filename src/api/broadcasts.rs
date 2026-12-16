@@ -115,7 +115,7 @@ async fn persist_config(cfg: &AppConfig) -> Result<()> {
             .map_err(|e| EngineError::Internal(format!("failed to write temp config file: {e}")))?;
     }
     std::fs::rename(&tmp_path, path).map_err(|e| {
-        EngineError::Internal(format!("failed to rename config file: {e}")
+        EngineError::Internal(format!("failed to rename config file: {e}"))
     })?;
     Ok(())
 }

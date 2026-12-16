@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_yaml;
+use std::io::Write;
 
 use crate::error::{EngineError, Result};
 use crate::types::{Codec, Quality, SourceType};
@@ -36,6 +38,9 @@ pub struct AppConfig {
     #[serde(default)]
     pub transcoding: TranscodingConfig,
     /// mountpoint id -> broadcast definition
+    /// Path to the configuration file that was loaded. Used for persisting CRUD changes.
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
     #[serde(default)]
     pub broadcasts: BTreeMap<String, BroadcastConfig>,
 }
@@ -382,6 +387,9 @@ impl AppConfig {
 
         let explicit = path_override.is_some() || std::env::var(ENV_CONFIG_PATH).is_ok();
         let path = path_override
+            .or_else(|| std::env::var(ENV_CONFIG_PATH).ok().map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("config.yaml"));
+        cfg.config_path = Some(path);
             .or_else(|| std::env::var(ENV_CONFIG_PATH).ok().map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("config.yaml"));
 

@@ -19,9 +19,11 @@ use crate::security::limits::{LimitGuard, RateLimiter};
 use crate::telemetry::request_id;
 
 /// Everything handlers need; all fields are cheap clones (Arc-based).
+/// `cfg` is wrapped in an `RwLock` so handlers can mutate the shared config
+/// and persist changes back to disk.
 #[derive(Clone)]
 pub struct AppState {
-    pub cfg: Arc<AppConfig>,
+    pub cfg: Arc<RwLock<AppConfig>>,
     pub manager: Arc<PipelineManager>,
     pub policy: Arc<AccessPolicy>,
     pub limits: Arc<LimitGuard>,
@@ -139,8 +141,9 @@ async fn metrics() -> Response {
 async fn list_broadcasts(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    let cfg = state.cfg.read().await;
     let mut out = Vec::new();
-    for (name, b) in &state.cfg.broadcasts {
+    for (name, b) in &cfg.broadcasts {
         out.push(serde_json::json!({
             "mountpoint": name,
             "enabled": b.enabled,
@@ -151,7 +154,7 @@ async fn list_broadcasts(
             } else {
                 b.allowed_codecs.iter().map(|c| c.as_str()).collect::<Vec<_>>()
             },
-            "authentication_required": b.auth_required(state.cfg.security.require_authentication),
+            "authentication_required": b.auth_required(cfg.security.require_authentication),
         }));
     }
     Ok(Json(serde_json::json!({ "broadcasts": out })))

@@ -109,12 +109,10 @@ async fn persist_config(cfg: &AppConfig) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let tmp_path = dir.join(format!(".config.yaml.tmp.{}", std::process::id()));
     {
-        let mut f = std::fs::File::create(&tmp_path).map_err(|e| {
-            EngineError::Internal(format!("failed to create temp config file: {e}")
-        })?;
-        write!(f, "{}", yaml_bytes).map_err(|e| {
-            EngineError::Internal(format!("failed to write temp config file: {e}")
-        })?;
+        let mut f = std::fs::File::create(&tmp_path)
+            .map_err(|e| EngineError::Internal(format!("failed to create temp config file: {e}")))?;
+        write!(f, "{}", yaml_bytes)
+            .map_err(|e| EngineError::Internal(format!("failed to write temp config file: {e}")))?;
     }
     std::fs::rename(&tmp_path, path).map_err(|e| {
         EngineError::Internal(format!("failed to rename config file: {e}")

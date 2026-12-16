@@ -10,7 +10,6 @@ use axum::response::Response;
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::debug;
 
-use crate::config::AppConfig;
 use crate::error::{EngineError, Result};
 use crate::pipeline::fanout::FanEvent;
 use crate::pipeline::manager::Attach;
@@ -136,7 +135,6 @@ pub async fn handle(
     req: Request,
 ) -> Result<Response> {
     let started = Instant::now();
-    let cfg: Arc<AppConfig> = state.cfg.clone();
     let query_pairs: Vec<(String, String)> = uri
         .query()
         .map(|q| {
@@ -157,15 +155,29 @@ pub async fn handle(
     state.rate_limiter.check(ip)?;
 
     // 3. Authentication & authorization before ANY upstream/transcoder work.
+    //    Read the live shared config, then release the lock before awaiting.
     let authz = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    let bc_cfg = cfg.broadcast(&id).ok_or(EngineError::BroadcastNotFound)?;
+    let (bc_cfg, global_auth_required) = {
+        let cfg = state.cfg.read().await;
+        let bc = cfg
+            .broadcast(&id)
+            .cloned()
+            .ok_or(EngineError::BroadcastNotFound)?;
+        (bc, cfg.security.require_authentication)
+    };
     let identity = state
         .policy
-        .authenticate(&id, authz, Some(bc_cfg.auth_required(cfg.security.require_authentication)))
+        .authenticate(
+            &id,
+            authz,
+            Some(bc_cfg.auth_required(global_auth_required)),
+        )
         .await?;
-    state.policy.authorize_broadcast(&identity, bc_cfg)?;
+    state
+        .policy
+        .authorize_broadcast(&identity, &bc_cfg)?;
 
     // 4. Resolve spec (validates broadcast/quality/codec policy).
     let (spec, bc) = state.manager.resolve_spec(&id, params.quality, params.codec)?;

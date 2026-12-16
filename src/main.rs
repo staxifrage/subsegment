@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use tokio::signal;
+use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use subsegment::api::{build_router, AppState};
@@ -118,7 +119,10 @@ async fn main() -> anyhow::Result<()> {
         limits.clone(),
     ));
     let state = AppState {
-        cfg: cfg.clone(),
+        // The router state owns the live, mutable config behind an async
+        // RwLock (CRUD mutations + persistence). The manager, limits and
+        // policy keep their own startup snapshots as before.
+        cfg: Arc::new(RwLock::new(cfg.as_ref().clone())),
         manager: manager.clone(),
         policy: Arc::new(AccessPolicy::from_config(&cfg)),
         limits,

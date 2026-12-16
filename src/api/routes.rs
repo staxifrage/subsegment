@@ -7,6 +7,9 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+// Async lock: handlers `.await` the guards and may hold them across
+// persistence, so `std::sync::RwLock` cannot be used here.
+use tokio::sync::RwLock;
 
 use crate::api::broadcasts::{
     create_broadcast, delete_broadcast, get_broadcast, patch_broadcast,

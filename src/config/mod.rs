@@ -15,8 +15,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_yaml;
-use std::io::Write;
 
 use crate::error::{EngineError, Result};
 use crate::types::{Codec, Quality, SourceType};
@@ -38,11 +36,20 @@ pub struct AppConfig {
     #[serde(default)]
     pub transcoding: TranscodingConfig,
     /// mountpoint id -> broadcast definition
-    /// Path to the configuration file that was loaded. Used for persisting CRUD changes.
-    #[serde(skip)]
-    pub config_path: Option<PathBuf>,
     #[serde(default)]
     pub broadcasts: BTreeMap<String, BroadcastConfig>,
+    /// Path to the configuration file that was loaded. Stored at load time so
+    /// the CRUD API can persist changes back to the same file (never
+    /// serialized into the YAML itself).
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
+    /// Snapshot of the on-disk configuration (defaults + file, without any
+    /// environment overrides) captured at load time. CRUD persistence writes
+    /// this view back with the live `broadcasts` map applied, so values that
+    /// exist only through the environment (`SUBSEGMENT__*`,
+    /// `SUBSEGMENT_TOKENS`) are never written into the YAML file.
+    #[serde(skip)]
+    pub disk_view: Option<Box<AppConfig>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -389,9 +396,6 @@ impl AppConfig {
         let path = path_override
             .or_else(|| std::env::var(ENV_CONFIG_PATH).ok().map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("config.yaml"));
-        cfg.config_path = Some(path);
-            .or_else(|| std::env::var(ENV_CONFIG_PATH).ok().map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("config.yaml"));
 
         let mut fig = Figment::from(Serialized::defaults(AppConfig::default()));
         if !config_file_is_blank(&path) {
@@ -426,6 +430,13 @@ impl AppConfig {
             }
             fig = fig.merge(Yaml::string(&template));
         }
+        // Snapshot of what the configuration file provides (defaults + file,
+        // no environment). This is the base view the CRUD API writes back so
+        // env-injected values are never persisted into the YAML file.
+        let disk_view: AppConfig = fig
+            .extract()
+            .map_err(|e| EngineError::Config(e.to_string()))?;
+
         // SUBSEGMENT__SECTION__KEY style nesting.
         fig = fig.merge(Env::prefixed("SUBSEGMENT__").split("__"));
 
@@ -444,6 +455,11 @@ impl AppConfig {
                 cfg.security.api_tokens = parsed;
             }
         }
+
+        // Remember where this configuration came from so CRUD mutations can
+        // be persisted back to the same file (see api::broadcasts).
+        cfg.config_path = Some(path);
+        cfg.disk_view = Some(Box::new(disk_view));
 
         cfg.validate()?;
         Ok(cfg)
@@ -467,6 +483,8 @@ impl Default for AppConfig {
             streaming: StreamingConfig::default(),
             transcoding: TranscodingConfig::default(),
             broadcasts: BTreeMap::new(),
+            config_path: None,
+            disk_view: None,
         }
     }
 }

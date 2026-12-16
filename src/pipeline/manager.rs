@@ -482,6 +482,49 @@ impl PipelineManager {
             .dec();
     }
 
+    /// Drop every active pipeline for `mountpoint`, disconnecting its
+    /// listeners with a clean end-of-stream (`FanEvent::End`). Used by the
+    /// DELETE CRUD endpoint ("drop active listeners from the mountpoint
+    /// stream if it exists"). Returns the number of pipelines torn down.
+    ///
+    /// Mountpoint ids never contain `|`, so matching the first `|`-separated
+    /// segment of the pipeline key (`mountpoint|quality|codec|bitrate`) is an
+    /// exact match, and removed entries cannot be re-attached: the stream
+    /// handler consults the live config before reaching the manager, and a
+    /// deleted mountpoint is gone from it.
+    pub async fn drop_broadcast(&self, mountpoint: &str) -> usize {
+        let fanouts: Vec<Fanout> = {
+            let mut g = self.entries.lock().await;
+            let keys: Vec<String> = g
+                .keys()
+                .filter(|k| k.split('|').next() == Some(mountpoint))
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| {
+                    g.remove(&key).map(|e| {
+                        let fanout = e.fanout.clone();
+                        Self::release_entry(&key, e);
+                        fanout
+                    })
+                })
+                .collect()
+        };
+        let dropped = fanouts.len();
+        // Give each pump task a moment to publish `End`, so by the time the
+        // DELETE response is sent, listener connections have observed it.
+        // `End` removes every subscriber slot immediately, so this resolves
+        // in milliseconds in practice; the timeout is only a safety net.
+        for fanout in fanouts {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                fanout.wait_empty(),
+            )
+            .await;
+        }
+        dropped
+    }
+
     pub async fn shutdown(&self) {
         self.shutting_down
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -537,6 +580,56 @@ mod tests {
             limits.clone(),
         );
         (manager, limits, calls)
+    }
+
+    // DELETE contract: dropping a mountpoint tears down its pipeline and
+    // delivers a clean end-of-stream to every attached listener.
+    #[tokio::test]
+    async fn drop_broadcast_ends_listeners_and_removes_pipelines() {
+        let source = TestSource::start("audio/mpeg", Some(Duration::from_millis(20))).await;
+        let (cfg, mount, _) = config(&source.url);
+        let (manager, limits, _calls) = manager(cfg);
+
+        let (spec, bc) = manager
+            .resolve_spec(&mount, Quality::Original, Codec::Auto)
+            .unwrap();
+        let attached = manager
+            .attach(&spec, bc, limits.acquire_listener(&mount).unwrap(), false)
+            .await
+            .unwrap();
+        let _permit = attached._listener_permit;
+        let mut rx = attached.subscriber.into_receiver();
+
+        // Audio is flowing before the drop.
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap();
+        assert!(matches!(ev, Some(FanEvent::Audio(_))));
+        assert_eq!(manager.list_pipelines().await.len(), 1);
+
+        // Drop the mountpoint: pipeline removed, listener observes the
+        // end-of-stream (immediately for a drained queue; after the bounded
+        // backlog drains at network speed for a lagging one — the `End`
+        // dispatch removes every subscriber slot either way).
+        assert_eq!(manager.drop_broadcast(&mount).await, 1);
+        let mut saw_end = false;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
+                Ok(Some(FanEvent::End)) | Ok(None) => {
+                    saw_end = true;
+                    break;
+                }
+                Ok(Some(_)) => continue, // buffered audio/metadata backlog
+                Err(_) => break,
+            }
+        }
+        assert!(saw_end, "listener never observed end-of-stream");
+        assert!(manager.list_pipelines().await.is_empty());
+
+        // Dropping again is a no-op; unknown mountpoints never match.
+        assert_eq!(manager.drop_broadcast(&mount).await, 0);
+        assert_eq!(manager.drop_broadcast("never_existed").await, 0);
+        manager.shutdown().await;
     }
 
     // Exercise decoder synchronization when a new profile joins mid-frame,

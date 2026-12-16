@@ -22,7 +22,7 @@ pub async fn health() -> Response {
 
 /// Readiness: configuration validates and the engine is not draining.
 pub async fn ready(State(state): State<AppState>) -> Response {
-    let cfg_ok = state.cfg.validate().is_ok();
+    let cfg_ok = state.cfg.read().await.validate().is_ok();
     let draining = state.manager.is_shutting_down();
     let body = serde_json::json!({ "ready": cfg_ok && !draining });
     if cfg_ok && !draining {
